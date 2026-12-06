@@ -25,6 +25,7 @@ use Monolog\Formatter\LineFormatter;
 use Monolog\Handler\FormattableHandlerInterface;
 use Monolog\Level;
 use Monolog\LogRecord;
+use Ske\Bridge\Laravel\Http\Middleware\AnswerHealthCheck;
 use Ske\Bridge\Laravel\Http\Middleware\CorrelateRequests;
 use Ske\Bridge\Laravel\Http\Middleware\EnsureSkeInternal;
 use Ske\Bridge\Laravel\Queue\CloudTasksConnector;
@@ -229,7 +230,7 @@ it('drives maintenance mode from the platform instead of a file', function () {
     });
 });
 
-it('keeps the platform routes and the readiness probe open during maintenance', function () {
+it('keeps the platform routes open during maintenance', function () {
     withPlatform(present: true, callback: function () {
         PreventRequestsDuringMaintenance::flushState();
         $app = applicationFor();
@@ -237,9 +238,23 @@ it('keeps the platform routes and the readiness probe open during maintenance', 
         registerProvider($app)->boot();
 
         expect((new PreventRequestsDuringMaintenance($app))->getExcludedPaths())
-            ->toContain('__ske/*', 'up');
+            ->toBe(['__ske/*']);
 
         PreventRequestsDuringMaintenance::flushState();
+    });
+});
+
+it('adds no health route off the platform', function () {
+    withPlatform(present: false, callback: function () {
+        $_SERVER['APP_RUNNING_IN_CONSOLE'] = 'false';
+
+        $app = applicationFor();
+        $kernel = fakeHttpKernel();
+        $app->instance(HttpKernel::class, $kernel);
+
+        registerProvider($app)->boot();
+
+        expect($kernel->prepended)->toBe([]);
     });
 });
 
@@ -589,9 +604,10 @@ it('defines no ske queue when the deploy names no provider', function () {
 
 // --- the HTTP kernel -----------------------------------------------------
 
-it('correlates requests and leaves proxy trust to the application', function () {
-    // The application decides which proxies to trust, as it would behind nginx;
-    // the bridge adds nothing in front of its middleware.
+it('answers health checks first, correlates requests and leaves proxy trust to the application', function () {
+    // The health route is answered ahead of everything, so host checks and
+    // maintenance can't refuse the platform's probe. The application decides
+    // which proxies to trust, as it would behind nginx.
     withPlatform(present: true, callback: function () {
         $_SERVER['APP_RUNNING_IN_CONSOLE'] = 'false';
 
@@ -601,7 +617,7 @@ it('correlates requests and leaves proxy trust to the application', function () 
 
         registerProvider($app)->boot();
 
-        expect($kernel->prepended)->toBe([])
+        expect($kernel->prepended)->toBe([AnswerHealthCheck::class])
             ->and($kernel->pushed)->toBe([CorrelateRequests::class]);
     });
 });

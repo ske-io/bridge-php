@@ -21,6 +21,7 @@ use Monolog\Processor\PsrLogMessageProcessor;
 use RuntimeException;
 use Ske\Bridge\Laravel\Handlers\QueueHandler;
 use Ske\Bridge\Laravel\Http\Controllers\SignedStorageUrlController;
+use Ske\Bridge\Laravel\Http\Middleware\AnswerHealthCheck;
 use Ske\Bridge\Laravel\Http\Middleware\CorrelateRequests;
 use Ske\Bridge\Laravel\Http\Middleware\EnsureSkeInternal;
 use Ske\Bridge\Laravel\Inertia\InertiaSsrGateway;
@@ -74,13 +75,14 @@ final class SkeServiceProvider extends ServiceProvider
         }
 
         $this->configureInertiaSsr();
+        $this->answerHealthChecks();
         $this->correlateRequests();
         $this->registerRoutes();
 
-        // The platform delivers queue jobs through the internal route and
-        // probes /up for readiness; maintenance only closes the application
-        // to its visitors.
-        PreventRequestsDuringMaintenance::except(['__ske/*', 'up']);
+        // The platform delivers queue jobs through the internal route;
+        // maintenance only closes the application to its visitors. The health
+        // route is answered before this middleware runs.
+        PreventRequestsDuringMaintenance::except(['__ske/*']);
     }
 
     private function configureInertiaSsr(): void
@@ -110,6 +112,20 @@ final class SkeServiceProvider extends ServiceProvider
 
         $this->app->singleton(HttpGateway::class, InertiaSsrGateway::class);
         $this->app->bind(Gateway::class, HttpGateway::class);
+    }
+
+    /**
+     * Answers the platform's health route ahead of every other global
+     * middleware, so host checks, maintenance mode and the application's own
+     * routes can't refuse the probe.
+     */
+    private function answerHealthChecks(): void
+    {
+        if ($this->app->runningInConsole()) {
+            return;
+        }
+
+        $this->app->make(HttpKernel::class)->prependMiddleware(AnswerHealthCheck::class);
     }
 
     /**
