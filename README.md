@@ -23,7 +23,7 @@ composer require aws/aws-sdk-php
 
 ## What it does on the platform
 
-- **Queues:** adds the `ske` queue connection (SQS on AWS, Cloud Tasks on GCP) and runs the jobs the platform delivers, recording failures in the application's failed jobs store.
+- **Queues:** adds the `ske` queue connection (SQS on AWS, Cloud Tasks on GCP) and runs the jobs the platform delivers, recording failures in the application's failed jobs store. The platform delivers jobs to an internal route that answers 404 unless the request carries a token matching `SKE_INTERNAL_TOKEN`, which the platform generates when the instance starts; without the token every request is refused.
 - **Logs:** writes logs to stderr, one JSON line per record, so the platform's log viewer shows level, message, context and exception.
 - **AWS credentials:** lets the AWS SDK use the function role's temporary credentials. A key pair the application sets itself still wins.
 - **Mail:** sends SES mail from the region of the mail provider linked to the environment.
