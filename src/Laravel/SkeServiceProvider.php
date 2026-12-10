@@ -6,6 +6,7 @@ namespace Ske\Bridge\Laravel;
 
 use Illuminate\Contracts\Foundation\CachesRoutes;
 use Illuminate\Contracts\Foundation\MaintenanceMode;
+use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Http\Middleware\PreventRequestsDuringMaintenance;
@@ -125,7 +126,7 @@ final class SkeServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->app->make(HttpKernel::class)->prependMiddleware(AnswerHealthCheck::class);
+        $this->servedHttpKernel()?->prependMiddleware(AnswerHealthCheck::class);
     }
 
     /**
@@ -145,7 +146,19 @@ final class SkeServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->app->make(HttpKernel::class)->pushMiddleware(CorrelateRequests::class);
+        $this->servedHttpKernel()?->pushMiddleware(CorrelateRequests::class);
+    }
+
+    /**
+     * The kernel the application handles requests with. Applications bind it
+     * under the contract only, so resolving the concrete class would build a
+     * second kernel that never sees a request.
+     */
+    private function servedHttpKernel(): ?HttpKernel
+    {
+        $kernel = $this->app->make(HttpKernelContract::class);
+
+        return $kernel instanceof HttpKernel ? $kernel : null;
     }
 
     private function registerRoutes(): void

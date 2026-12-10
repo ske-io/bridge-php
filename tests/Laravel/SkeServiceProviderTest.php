@@ -5,15 +5,22 @@ declare(strict_types=1);
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Foundation\MaintenanceMode;
+use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Events\Dispatcher;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Bootstrap\BootProviders;
+use Illuminate\Foundation\Bootstrap\LoadConfiguration;
+use Illuminate\Foundation\Bootstrap\RegisterFacades;
+use Illuminate\Foundation\Bootstrap\RegisterProviders;
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Foundation\Http\Middleware\PreventRequestsDuringMaintenance;
 use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Http\Request;
 use Illuminate\Log\Logger;
 use Illuminate\Log\LogManager;
 use Illuminate\Mail\MailManager;
+use Illuminate\Queue\Queue;
 use Illuminate\Queue\QueueManager;
 use Illuminate\Queue\Worker;
 use Illuminate\Queue\WorkerOptions;
@@ -250,7 +257,7 @@ it('adds no health route off the platform', function () {
 
         $app = applicationFor();
         $kernel = fakeHttpKernel();
-        $app->instance(HttpKernel::class, $kernel);
+        $app->instance(HttpKernelContract::class, $kernel);
 
         registerProvider($app)->boot();
 
@@ -613,12 +620,47 @@ it('answers health checks first, correlates requests and leaves proxy trust to t
 
         $app = applicationFor();
         $kernel = fakeHttpKernel();
-        $app->instance(HttpKernel::class, $kernel);
+        $app->instance(HttpKernelContract::class, $kernel);
 
         registerProvider($app)->boot();
 
         expect($kernel->prepended)->toBe([AnswerHealthCheck::class])
             ->and($kernel->pushed)->toBe([CorrelateRequests::class]);
+    });
+});
+
+it('adds its middleware to the kernel the application serves requests with', function () {
+    // Applications bind their HTTP kernel under the contract only; resolving
+    // the concrete class builds a second kernel that never handles a request.
+    withPlatform(present: true, callback: function () {
+        $_SERVER['APP_RUNNING_IN_CONSOLE'] = 'false';
+        $files = new Filesystem;
+        $base = sys_get_temp_dir().'/ske-bridge-kernel-'.bin2hex(random_bytes(6));
+        $files->ensureDirectoryExists("{$base}/bootstrap/cache");
+
+        try {
+            $app = Application::configure(basePath: $base)->withExceptions()->create();
+            $app->afterBootstrapping(RegisterProviders::class, function (Application $app): void {
+                $app->register(SkeServiceProvider::class);
+            });
+            $app->bootstrapWith([
+                LoadConfiguration::class,
+                RegisterFacades::class,
+                RegisterProviders::class,
+                BootProviders::class,
+            ]);
+
+            $kernel = $app->make(HttpKernelContract::class);
+            $response = $kernel->handle(Request::create('/__ske/health'));
+
+            expect($response->getStatusCode())->toBe(200);
+            expect($kernel instanceof HttpKernel && $kernel->hasMiddleware(CorrelateRequests::class))->toBeTrue();
+        } finally {
+            Queue::createPayloadUsing(null);
+            Facade::clearResolvedInstances();
+            Facade::setFacadeApplication(null);
+            $files->deleteDirectory($base);
+        }
     });
 });
 
@@ -636,8 +678,9 @@ it('does not reach for an HTTP kernel in a console process', function () {
 
 /**
  * A kernel that records the middleware added to it rather than running it
- * through a pipeline. Extends the concrete class because that is what the
- * provider resolves — the contract does not declare the middleware methods.
+ * through a pipeline. Extends the concrete class because the contract does
+ * not declare the middleware methods; it is bound under the contract, as an
+ * application binds its kernel.
  */
 final class RecordingHttpKernel extends HttpKernel
 {
