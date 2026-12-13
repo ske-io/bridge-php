@@ -32,6 +32,7 @@ use Monolog\Formatter\LineFormatter;
 use Monolog\Handler\FormattableHandlerInterface;
 use Monolog\Level;
 use Monolog\LogRecord;
+use Pdo\Pgsql;
 use Ske\Bridge\Laravel\Http\Middleware\AnswerHealthCheck;
 use Ske\Bridge\Laravel\Http\Middleware\CorrelateRequests;
 use Ske\Bridge\Laravel\Http\Middleware\EnsureSkeInternal;
@@ -56,6 +57,20 @@ const PLATFORM_VARIABLES = ['SKE_PROJECT_TYPE', 'SKE_ENVIRONMENT'];
 const AWS_VARIABLES = ['AWS_ACCESS_KEY_ID', 'AWS_SES_REGION', 'AWS_REGION', 'AWS_DEFAULT_REGION'];
 
 /**
+ * The database variable the provider reads, cleared the same way.
+ */
+const DATABASE_VARIABLES = ['SKE_DATABASE_PREPARED_STATEMENTS'];
+
+/**
+ * The attribute that turns named prepared statements off, under the name the
+ * running PHP version prefers.
+ */
+function disablePrepares(): int
+{
+    return class_exists(Pgsql::class) ? Pgsql::ATTR_DISABLE_PREPARES : PDO::PGSQL_ATTR_DISABLE_PREPARES;
+}
+
+/**
  * Runs a callback with the platform either announced or absent, restoring the
  * real environment — and the container and facade globals the application
  * constructor claims — afterwards.
@@ -64,7 +79,7 @@ function withPlatform(bool $present, Closure $callback): void
 {
     $server = $_SERVER;
     $env = $_ENV;
-    $variables = [...PLATFORM_VARIABLES, ...AWS_VARIABLES];
+    $variables = [...PLATFORM_VARIABLES, ...AWS_VARIABLES, ...DATABASE_VARIABLES];
     $process = array_map(
         fn (string $key): string|false => getenv($key),
         $variables,
@@ -491,6 +506,120 @@ it('leaves the SES region alone without a linked provider', function () {
         expect($config->get('services.ses.region'))->toBe('eu-west-1')
             ->and($config->has('mail.mailers.ses.region'))->toBeFalse();
     });
+});
+
+/**
+ * The database config after registering on the platform, with
+ * SKE_DATABASE_PREPARED_STATEMENTS set to the given value.
+ *
+ * @param  array<string, mixed>  $connections
+ * @return array<string, mixed>
+ */
+function databaseAfterRegister(array $connections, ?string $prepared = 'false', string $default = 'pgsql', bool $platform = true): array
+{
+    $database = [];
+
+    withPlatform(present: $platform, callback: function () use ($connections, $prepared, $default, &$database) {
+        if ($prepared !== null) {
+            $_SERVER['SKE_DATABASE_PREPARED_STATEMENTS'] = $prepared;
+        }
+        $app = applicationFor(['database' => ['default' => $default, 'connections' => $connections]]);
+
+        registerProvider($app);
+
+        $database = $app->make('config')->get('database.connections');
+    });
+
+    return $database;
+}
+
+it('turns named prepared statements off on the default connection behind a transaction pooler', function (string $value) {
+    $connections = databaseAfterRegister(['pgsql' => ['driver' => 'pgsql', 'host' => 'db.internal']], $value);
+
+    expect($connections['pgsql']['options'])->toBe([disablePrepares() => true]);
+})->with(['false', '0', 'FALSE', 'off', 'no']);
+
+it('keeps the options the application set on the connection', function () {
+    $connections = databaseAfterRegister(['main' => ['driver' => 'pgsql', 'options' => [PDO::ATTR_TIMEOUT => 5]]], default: 'main');
+
+    expect($connections['main']['options'])->toBe([PDO::ATTR_TIMEOUT => 5, disablePrepares() => true]);
+});
+
+it('adds the attribute next to emulated prepares turned off', function () {
+    // Laravel's own default, often written out in config/database.php.
+    $connections = databaseAfterRegister(['pgsql' => ['driver' => 'pgsql', 'options' => [PDO::ATTR_EMULATE_PREPARES => false]]]);
+
+    expect($connections['pgsql']['options'])
+        ->toBe([PDO::ATTR_EMULATE_PREPARES => false, disablePrepares() => true]);
+});
+
+it('leaves a connection that already chose how to prepare statements', function (Closure $attribute, bool $value) {
+    $options = [$attribute() => $value];
+
+    $connections = databaseAfterRegister(['pgsql' => ['driver' => 'pgsql', 'options' => $options]]);
+
+    expect($connections['pgsql']['options'])->toBe($options);
+})->with([
+    'named statements kept' => [fn (): int => disablePrepares(), false],
+    'emulated prepares' => [fn (): int => PDO::ATTR_EMULATE_PREPARES, true],
+]);
+
+it('turns named prepared statements off on read and write blocks with their own options', function () {
+    $connections = databaseAfterRegister(['pgsql' => [
+        'driver' => 'pgsql',
+        'read' => [
+            ['host' => 'replica-1', 'options' => [PDO::ATTR_TIMEOUT => 2]],
+            ['host' => 'replica-2'],
+            ['host' => 'replica-3', 'options' => null],
+        ],
+        'write' => ['host' => 'primary', 'options' => []],
+    ]]);
+
+    expect($connections['pgsql']['read'])->toBe([
+        ['host' => 'replica-1', 'options' => [PDO::ATTR_TIMEOUT => 2, disablePrepares() => true]],
+        ['host' => 'replica-2'],
+        ['host' => 'replica-3', 'options' => [disablePrepares() => true]],
+    ])->and($connections['pgsql']['write'])
+        ->toBe(['host' => 'primary', 'options' => [disablePrepares() => true]]);
+});
+
+it('patches a list of blocks with gaps in its keys', function () {
+    $connections = databaseAfterRegister(['pgsql' => [
+        'driver' => 'pgsql',
+        'read' => [0 => ['host' => 'replica-1', 'options' => []], 2 => ['host' => 'replica-2', 'options' => []]],
+    ]]);
+
+    expect($connections['pgsql']['read'])->toBe([
+        0 => ['host' => 'replica-1', 'options' => [disablePrepares() => true]],
+        2 => ['host' => 'replica-2', 'options' => [disablePrepares() => true]],
+    ]);
+});
+
+it('leaves other connections to the application', function () {
+    $connections = databaseAfterRegister([
+        'pgsql' => ['driver' => 'pgsql'],
+        'reporting' => ['driver' => 'pgsql', 'host' => 'reports.internal'],
+    ]);
+
+    expect($connections['reporting'])->not->toHaveKey('options');
+});
+
+it('changes only a PostgreSQL default connection', function (string $driver) {
+    $connections = databaseAfterRegister(['main' => ['driver' => $driver]], default: 'main');
+
+    expect($connections['main'])->not->toHaveKey('options');
+})->with(['mysql', 'mariadb', 'sqlite', 'sqlsrv']);
+
+it('keeps server-side prepared statements unless the platform turns them off', function (?string $value) {
+    $connections = databaseAfterRegister(['pgsql' => ['driver' => 'pgsql']], $value);
+
+    expect($connections['pgsql'])->not->toHaveKey('options');
+})->with(['unset' => null, 'true' => 'true', 'one' => '1', 'empty' => '', 'not a boolean' => 'sometimes']);
+
+it('leaves prepared statements alone off the platform', function () {
+    $connections = databaseAfterRegister(['pgsql' => ['driver' => 'pgsql']], platform: false);
+
+    expect($connections['pgsql'])->not->toHaveKey('options');
 });
 
 it('does not invent credentials for a connection that has none', function () {
