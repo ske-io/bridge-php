@@ -19,6 +19,8 @@ use Inertia\Ssr\HttpGateway;
 use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\StreamHandler;
 use Monolog\Processor\PsrLogMessageProcessor;
+use PDO;
+use Pdo\Pgsql;
 use RuntimeException;
 use Ske\Bridge\Laravel\Handlers\QueueHandler;
 use Ske\Bridge\Laravel\Http\Controllers\SignedStorageUrlController;
@@ -59,6 +61,7 @@ final class SkeServiceProvider extends ServiceProvider
         $this->configureLogging();
         $this->configureAwsCredentials();
         $this->configureSesRegion();
+        $this->configureDatabasePrepares();
         $this->configureQueueConnection();
 
         $this->app->singleton(MaintenanceMode::class, fn (): MaintenanceMode => new PlatformMaintenanceMode);
@@ -268,6 +271,84 @@ final class SkeServiceProvider extends ServiceProvider
                 config(["mail.mailers.{$name}.region" => $region]);
             }
         }
+    }
+
+    /**
+     * A transaction pooler hands each transaction to any free server
+     * connection, so a named prepared statement is lost between queries. When
+     * the deploy sets SKE_DATABASE_PREPARED_STATEMENTS to false, the default
+     * connection, the one DB_* configures, sends unnamed statements instead.
+     */
+    private function configureDatabasePrepares(): void
+    {
+        $enabled = Environment::get('SKE_DATABASE_PREPARED_STATEMENTS');
+
+        if ($enabled === null
+            || filter_var($enabled, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) !== false
+            || ! extension_loaded('pdo_pgsql')) {
+            return;
+        }
+
+        $name = config('database.default');
+
+        if (! is_string($name) || config("database.connections.{$name}.driver") !== 'pgsql') {
+            return;
+        }
+
+        $path = "database.connections.{$name}";
+
+        config(["{$path}.options" => self::withoutServerPrepares(config("{$path}.options"))]);
+
+        // The framework merges a read or write block over the connection, so
+        // a block's own options replace the connection's. A list of blocks is
+        // told apart the way the framework does it, by a first entry.
+        foreach (['read', 'write'] as $type) {
+            $block = config("{$path}.{$type}");
+
+            if (! is_array($block)) {
+                continue;
+            }
+
+            $blocks = isset($block[0]) ? $block : [$block];
+
+            foreach ($blocks as $index => $entry) {
+                if (is_array($entry) && array_key_exists('options', $entry)) {
+                    $blocks[$index]['options'] = self::withoutServerPrepares($entry['options']);
+                }
+            }
+
+            config(["{$path}.{$type}" => isset($block[0]) ? $blocks : $blocks[0]]);
+        }
+    }
+
+    /**
+     * Adds the attribute by key, as a merge would renumber PDO's integer keys.
+     * An application that turned on emulated prepares or set the attribute
+     * itself has chosen already.
+     *
+     * @return array<int, mixed>
+     */
+    private static function withoutServerPrepares(mixed $options): array
+    {
+        $options = is_array($options) ? $options : [];
+        $attribute = self::disablePreparesAttribute();
+
+        if (! array_key_exists($attribute, $options) && ($options[PDO::ATTR_EMULATE_PREPARES] ?? false) !== true) {
+            $options[$attribute] = true;
+        }
+
+        return $options;
+    }
+
+    /**
+     * The driver attribute that turns named prepared statements off. PHP 8.4
+     * moved it to the driver's own class and 8.5 deprecates the old name.
+     */
+    private static function disablePreparesAttribute(): int
+    {
+        return class_exists(Pgsql::class)
+            ? Pgsql::ATTR_DISABLE_PREPARES
+            : PDO::PGSQL_ATTR_DISABLE_PREPARES;
     }
 
     /**
