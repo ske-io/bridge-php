@@ -29,7 +29,6 @@ composer require aws/aws-sdk-php
 - **AWS credentials:** lets the AWS SDK use the function role's temporary credentials. A key pair the application sets itself still wins.
 - **Mail:** sends SES mail from the region of the mail provider linked to the environment.
 - **Maintenance mode:** follows the maintenance mode set in the SKE dashboard. Visitors with the `MAINTENANCE_MODE_SECRET` bypass cookie and requests from addresses on the environment's access list still reach the application. The platform marks those requests with a header carrying a secret token that it puts in `SKE_MAINTENANCE_BYPASS_TOKEN` when the instance starts; a request is let through only when the two match, and never when the token is unset. See [Maintenance mode](https://ske.io/docs/deployments/maintenance).
-- **Encrypted environment file:** loads the environment's `.env.{environment}.encrypted` when its key is set. See [Encrypted environment file](https://ske.io/docs/laravel/encrypted-environment).
 - **Pooled databases:** when the environment's database is reached through a transaction pooler, the platform sets `SKE_DATABASE_PREPARED_STATEMENTS=false` and the bridge turns off named prepared statements on the default PostgreSQL connection, since they don't survive the pooler. Queries still send their parameters separately, so bindings behave as before. Options the application set on that connection are kept, and a connection that already turns on `PDO::ATTR_EMULATE_PREPARES` or sets the driver's disable-prepares attribute is left alone.
 - **Inertia SSR:** when SSR is turned on for the environment, sends Inertia's render calls to the platform's SSR server. This needs `inertiajs/inertia-laravel`.
 
@@ -61,7 +60,6 @@ Cloud Run is not supported by this mode yet.
 
 - [Laravel on SKE](https://ske.io/docs/laravel)
 - [Direct uploads](https://ske.io/docs/laravel/uploads)
-- [Encrypted environment file](https://ske.io/docs/laravel/encrypted-environment)
 - [Maintenance mode](https://ske.io/docs/deployments/maintenance)
 
 ## Development

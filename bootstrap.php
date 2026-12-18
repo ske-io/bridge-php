@@ -2,9 +2,7 @@
 
 declare(strict_types=1);
 
-use Composer\InstalledVersions;
 use Illuminate\Foundation\Application;
-use Ske\Bridge\Laravel\Runtime\EncryptedEnvironment;
 use Ske\Bridge\Laravel\SkeServiceProvider;
 use Ske\Bridge\Runtime\Environment;
 
@@ -25,18 +23,6 @@ if (! SkeServiceProvider::runningOnPlatform()) {
 // $_ENV must be populated on every request: php-fpm gives each request fresh
 // superglobals, so a value copied on the previous request is gone.
 Environment::publish();
-
-// The environment's encrypted file, when it has one and its key is set. Loaded
-// here, before Laravel reads its environment, so config sees the values; on
-// top of what was just published, which it never overrides.
-$skeEnvironmentName = Environment::get('SKE_ENVIRONMENT');
-
-if ($skeEnvironmentName !== null) {
-    EncryptedEnvironment::load(
-        (string) realpath(InstalledVersions::getRootPackage()['install_path']),
-        $skeEnvironmentName,
-    );
-}
 
 // Stripping .env only matters on cold start — the file is already gone after
 // the first request. A static flag skips the redundant filesystem check.

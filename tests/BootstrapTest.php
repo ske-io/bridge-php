@@ -46,7 +46,6 @@ function runBootstrap(bool $withLaravel): array
         'SKE_PROJECT_TYPE' => false,
         'SKE_TEST_BOOTSTRAP' => 'from-platform',
         'LAMBDA_TASK_ROOT' => false,
-        'LARAVEL_ENV_ENCRYPTION_KEY' => false,
     ], '<?php '.$script.' echo json_encode(["published" => ($_ENV["SKE_TEST_BOOTSTRAP"] ?? null) === "from-platform"]);');
     $process->run();
 
