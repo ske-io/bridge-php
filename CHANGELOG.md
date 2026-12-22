@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- The bridge no longer copies the environment's variables into `$_ENV` or deletes a `.env` file when the application starts. The image the platform builds already gives PHP every variable and ships no `.env`, so a deployed application sees no change.
+- `Environment::all()`, `Environment::publish()` and `Environment::stripDotenv()`. `Environment::get()` stays.
+
 ## 0.3.0
 
 ### Breaking

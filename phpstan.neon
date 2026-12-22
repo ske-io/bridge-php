@@ -5,6 +5,5 @@ parameters:
     paths:
         - src/
         - tests/
-        - bootstrap.php
 
     level: 7

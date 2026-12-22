@@ -19,9 +19,6 @@
         "ske-io/laravel-bridge": "*"
     },
     "autoload": {
-        "files": [
-            "bootstrap.php"
-        ],
         "psr-4": {
             "Ske\\Bridge\\": "src/"
         }
