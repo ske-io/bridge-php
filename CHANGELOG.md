@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Scheduled tasks run for the minute the platform scheduled the run for, instead of the minute it happened to start in. A run that starts late or is retried no longer skips that minute's tasks or runs the next minute's.
+- Scheduled tasks run for the minute the platform scheduled the run for, instead of the minute it happened to start in. A run that starts late or is retried no longer skips that minute's tasks or runs the next minute's. Once its minute has passed, a late run runs a sub-minute task once instead of repeating it.
 
 ## 0.3.1
 
