@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ske\Bridge\Laravel;
 
+use Illuminate\Console\Scheduling\ScheduleRunCommand as LaravelScheduleRunCommand;
 use Illuminate\Contracts\Foundation\CachesRoutes;
 use Illuminate\Contracts\Foundation\MaintenanceMode;
 use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
@@ -22,6 +23,7 @@ use Monolog\Processor\PsrLogMessageProcessor;
 use PDO;
 use Pdo\Pgsql;
 use RuntimeException;
+use Ske\Bridge\Laravel\Console\ScheduleRunCommand;
 use Ske\Bridge\Laravel\Handlers\QueueHandler;
 use Ske\Bridge\Laravel\Http\Controllers\SignedStorageUrlController;
 use Ske\Bridge\Laravel\Http\Middleware\AnswerHealthCheck;
@@ -63,6 +65,7 @@ final class SkeServiceProvider extends ServiceProvider
         $this->configureSesRegion();
         $this->configureDatabasePrepares();
         $this->configureQueueConnection();
+        $this->runScheduleAtScheduledMinute();
 
         $this->app->singleton(MaintenanceMode::class, fn (): MaintenanceMode => new PlatformMaintenanceMode);
 
@@ -87,6 +90,21 @@ final class SkeServiceProvider extends ServiceProvider
         // maintenance only closes the application to its visitors. The health
         // route is answered before this middleware runs.
         PreventRequestsDuringMaintenance::except(['__ske/*']);
+    }
+
+    /**
+     * Extended rather than bound: Laravel registers its console commands when
+     * the first one is needed, which would replace a binding made here. A
+     * command the application put in its place is left alone.
+     */
+    private function runScheduleAtScheduledMinute(): void
+    {
+        $this->app->extend(
+            LaravelScheduleRunCommand::class,
+            fn (LaravelScheduleRunCommand $command): LaravelScheduleRunCommand => $command::class === LaravelScheduleRunCommand::class
+                ? new ScheduleRunCommand
+                : $command,
+        );
     }
 
     private function configureInertiaSsr(): void
